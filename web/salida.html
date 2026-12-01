@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>PPT en Vivo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--fondo, #000); cursor: none; }
+  img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+    opacity: 0; transition: opacity var(--fundido, 300ms) ease;
+  }
+  img.visible { opacity: 1; }
+  #blanco { position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity var(--fundido, 300ms) ease; }
+  #blanco.visible { opacity: 1; }
+</style>
+</head>
+<body>
+<img id="a" alt=""><img id="b" alt=""><div id="blanco"></div>
+<script>
+// Opciones por la dirección:  ?fundido=0 (cambio instantáneo, en milisegundos)  ?fondo=transparente
+const opciones = new URLSearchParams(location.search);
+const fundido = Math.max(0, parseInt(opciones.get("fundido") ?? "300", 10) || 0);
+document.documentElement.style.setProperty("--fundido", `${fundido}ms`);
+if (opciones.get("fondo") === "transparente") document.documentElement.style.setProperty("--fondo", "transparent");
+
+const capas = [document.getElementById("a"), document.getElementById("b")];
+const blanco = document.getElementById("blanco");
+let arriba = 0;          // índice de la capa visible
+let mostrada = null;     // URL en pantalla (null = negro)
+let pedida = null;       // última URL pedida, para descartar cargas viejas
+
+function urlActual(e) {
+  const deck = e.deck, n = e.diapo;
+  if (!deck || !n || !deck.listas.includes(n)) return undefined;   // todavía no exportada: mantener lo anterior
+  const clics = deck.pasos[String(n)];
+  return clics ? `/diapos/${deck.id}/${n}_${Math.min(e.paso, clics)}.png` : `/diapos/${deck.id}/${n}.png`;
+}
+
+function negro() {
+  pedida = mostrada = null;
+  capas.forEach(c => c.classList.remove("visible"));
+}
+
+function mostrar(url) {
+  if (url === mostrada || url === pedida) return;
+  pedida = url;
+  const imagen = new Image();
+  imagen.onload = () => {
+    if (pedida !== url) return;   // llegó tarde: ya se pidió otra
+    const nueva = capas[1 - arriba], vieja = capas[arriba];
+    nueva.src = url;
+    nueva.style.zIndex = 2; vieja.style.zIndex = 1;
+    nueva.classList.add("visible");
+    // La vieja se apaga recién cuando la nueva terminó de aparecer: así no se ve el fondo en el medio
+    setTimeout(() => { if (capas[1 - arriba] === vieja) vieja.classList.remove("visible"); }, fundido);
+    arriba = 1 - arriba;
+    mostrada = url;
+  };
+  imagen.onerror = () => { if (pedida === url) pedida = null; };
+  imagen.src = url;
+}
+
+function aplicar(e) {
+  blanco.classList.toggle("visible", e.presentando && e.pantalla === "blanco");
+  if (!e.presentando || e.fin || e.pantalla === "negro") return negro();
+  const url = urlActual(e);
+  if (url) mostrar(url);
+}
+
+function conectar() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = ev => aplicar(JSON.parse(ev.data));
+  ws.onclose = () => setTimeout(conectar, 1000);   // el programa se reinició o se cortó la red: reintentar
+}
+conectar();
+</script>
+</body>
+</html>

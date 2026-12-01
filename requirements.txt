@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+pywin32
+pystray
+pillow
