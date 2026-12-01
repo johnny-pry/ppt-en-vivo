@@ -6,17 +6,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--fondo, #000); cursor: none; }
-  img {
+  img, canvas {
     position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
     opacity: 0; transition: opacity var(--fundido, 300ms) ease;
   }
-  img.visible { opacity: 1; }
-  #blanco { position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity var(--fundido, 300ms) ease; }
+  img.visible, canvas.visible { opacity: 1; }
+  canvas { z-index: 5; }
+  #blanco { position: absolute; inset: 0; z-index: 6; background: #fff; opacity: 0; transition: opacity var(--fundido, 300ms) ease; }
   #blanco.visible { opacity: 1; }
 </style>
 </head>
 <body>
-<img id="a" alt=""><img id="b" alt=""><div id="blanco"></div>
+<img id="a" alt=""><img id="b" alt=""><canvas id="vivo"></canvas><div id="blanco"></div>
 <script>
 // Opciones por la dirección:  ?fundido=0 (cambio instantáneo, en milisegundos)  ?fondo=transparente
 const opciones = new URLSearchParams(location.search);
@@ -61,11 +62,54 @@ function mostrar(url) {
   imagen.src = url;
 }
 
+// --- Captura en vivo: cuadros JPEG por WebSocket, dibujados en un canvas encima de las imágenes ---
+const vivo = document.getElementById("vivo");
+const pincel = vivo.getContext("2d");
+let conexionVivo = null;
+
+function abrirVivo() {
+  if (conexionVivo) return;
+  const ws = conexionVivo = new WebSocket(`ws://${location.host}/captura`);
+  ws.binaryType = "blob";
+  let dibujando = false;
+  ws.onmessage = async ev => {
+    if (dibujando) return;          // si el navegador va atrasado, saltear cuadros en vez de acumular
+    dibujando = true;
+    try {
+      const cuadro = await createImageBitmap(ev.data);
+      if (conexionVivo !== ws) return;
+      if (vivo.width !== cuadro.width || vivo.height !== cuadro.height) {
+        vivo.width = cuadro.width; vivo.height = cuadro.height;
+      }
+      pincel.drawImage(cuadro, 0, 0);
+      cuadro.close();
+      vivo.classList.add("visible");  // recién con el primer cuadro: nunca se ve un canvas vacío
+    } finally { dibujando = false; }
+  };
+  ws.onclose = () => {
+    if (conexionVivo !== ws) return;
+    conexionVivo = null;
+    setTimeout(() => { if (quiereVivo) abrirVivo(); }, 1000);
+  };
+}
+
+function cerrarVivo() {
+  const ws = conexionVivo;
+  conexionVivo = null;
+  vivo.classList.remove("visible");
+  if (ws) ws.close();
+}
+
+let quiereVivo = false;
+
 function aplicar(e) {
   blanco.classList.toggle("visible", e.presentando && e.pantalla === "blanco");
-  if (!e.presentando || e.fin || e.pantalla === "negro") return negro();
+  // Las imágenes se mantienen al día aunque la captura esté encima: al volver, ya está la correcta debajo
   const url = urlActual(e);
-  if (url) mostrar(url);
+  if (!e.presentando || e.fin || e.pantalla === "negro") negro();
+  else if (url) mostrar(url);
+  quiereVivo = e.fuente === "captura";
+  if (quiereVivo) abrirVivo(); else cerrarVivo();
 }
 
 function conectar() {
